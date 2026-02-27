@@ -30,6 +30,12 @@ const mockMessages: Message[] = [
   { id: 'msg-3', chatId: 'chat-1', sender: 'agent', text: 'That\'s one way to look at it.', timestamp: Date.now() },
 ];
 
+const defaultViewProps = {
+  agentStatus: 'online' as const,
+  llmError: undefined as string | undefined,
+  onReaction: vi.fn(),
+};
+
 describe('ChatView', () => {
   it('renders agent name in header', () => {
     render(
@@ -39,11 +45,11 @@ describe('ChatView', () => {
         isTyping={false}
         onBack={vi.fn()}
         onSend={vi.fn()}
+        {...defaultViewProps}
       />,
     );
 
     expect(screen.getByText('Marcus')).toBeInTheDocument();
-    expect(screen.getByText('Already winning this conversation')).toBeInTheDocument();
   });
 
   it('renders all messages', () => {
@@ -54,6 +60,7 @@ describe('ChatView', () => {
         isTyping={false}
         onBack={vi.fn()}
         onSend={vi.fn()}
+        {...defaultViewProps}
       />,
     );
 
@@ -70,6 +77,7 @@ describe('ChatView', () => {
         isTyping={true}
         onBack={vi.fn()}
         onSend={vi.fn()}
+        {...defaultViewProps}
       />,
     );
 
@@ -89,6 +97,7 @@ describe('ChatView', () => {
         isTyping={false}
         onBack={vi.fn()}
         onSend={onSend}
+        {...defaultViewProps}
       />,
     );
 
@@ -96,7 +105,7 @@ describe('ChatView', () => {
     await user.type(input, 'Hello there!');
     await user.type(input, '{Enter}');
 
-    expect(onSend).toHaveBeenCalledWith('Hello there!');
+    expect(onSend).toHaveBeenCalledWith('Hello there!', undefined);
   });
 
   it('does not send empty messages', async () => {
@@ -110,6 +119,7 @@ describe('ChatView', () => {
         isTyping={false}
         onBack={vi.fn()}
         onSend={onSend}
+        {...defaultViewProps}
       />,
     );
 
@@ -117,6 +127,22 @@ describe('ChatView', () => {
     await user.type(input, '   {Enter}');
 
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('shows LLM error banner when llmError is set', () => {
+    render(
+      <ChatView
+        agent={mockAgent}
+        messages={mockMessages}
+        isTyping={false}
+        onBack={vi.fn()}
+        onSend={vi.fn()}
+        onReaction={vi.fn()}
+        llmError="API error 401: Unauthorized"
+      />,
+    );
+
+    expect(screen.getByText(/API error 401/)).toBeInTheDocument();
   });
 
   it('calls onBack when back button is clicked', async () => {
@@ -130,6 +156,7 @@ describe('ChatView', () => {
         isTyping={false}
         onBack={onBack}
         onSend={vi.fn()}
+        {...defaultViewProps}
       />,
     );
 

@@ -1,25 +1,32 @@
 import AgentAvatar from './AgentAvatar';
 import EmptyState from './EmptyState';
 import { relativeTime } from '../utils/time';
-import type { Chat, AgentPersonality } from '../types';
+import type { Chat, AgentPersonality, AgentStatus } from '../types';
 import { useState, useRef } from 'react';
 
 interface ChatListProps {
   chats: Chat[];
   getAgent: (agentId: string) => AgentPersonality | undefined;
+  agentStatuses: Record<string, AgentStatus>;
   onOpenChat: (chatId: string) => void;
   onCreateChat: () => void;
   onDeleteChat: (chatId: string) => void;
+  onTogglePin: (chatId: string) => void;
+  onOpenSettings: () => void;
 }
 
 export default function ChatList({
   chats,
   getAgent,
+  agentStatuses,
   onOpenChat,
   onCreateChat,
   onDeleteChat,
+  onTogglePin,
+  onOpenSettings,
 }: ChatListProps) {
   const [search, setSearch] = useState('');
+  const [contextMenu, setContextMenu] = useState<{ chatId: string; x: number; y: number } | null>(null);
 
   // Swipe-to-delete state
   const [swipingId, setSwipingId] = useState<string | null>(null);
@@ -60,7 +67,7 @@ export default function ChatList({
   if (chats.length === 0) {
     return (
       <div className="h-full flex flex-col">
-        <Header />
+        <Header onOpenSettings={onOpenSettings} />
         <EmptyState onCreateChat={onCreateChat} />
         <FAB onClick={onCreateChat} />
       </div>
@@ -69,7 +76,7 @@ export default function ChatList({
 
   return (
     <div className="h-full flex flex-col">
-      <Header />
+      <Header onOpenSettings={onOpenSettings} />
 
       {/* Search */}
       <div className="px-4 pb-2">
@@ -88,6 +95,7 @@ export default function ChatList({
           const agent = getAgent(chat.agentId);
           if (!agent) return null;
           const isSwiping = swipingId === chat.id;
+          const status = agentStatuses[chat.id];
 
           return (
             <div
@@ -96,6 +104,10 @@ export default function ChatList({
               onTouchStart={(e) => handleTouchStart(chat.id, e)}
               onTouchMove={handleTouchMove}
               onTouchEnd={handleTouchEnd}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setContextMenu({ chatId: chat.id, x: e.clientX, y: e.clientY });
+              }}
             >
               {/* Delete background */}
               <div className="absolute inset-y-0 right-0 w-24 bg-red-500 flex items-center justify-center">
@@ -112,8 +124,20 @@ export default function ChatList({
                   transition: isSwiping ? 'none' : 'transform 0.2s ease-out',
                 }}
               >
+                {/* Pin indicator */}
+                {chat.pinned && (
+                  <span className="absolute top-1 left-1 text-[10px] text-blue-500">📌</span>
+                )}
+
                 <div className="relative">
                   <AgentAvatar seed={agent.avatarSeed} size={48} />
+                  {/* Status dot */}
+                  {status && (
+                    <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white dark:border-gray-950 ${
+                      status === 'online' || status === 'typing' ? 'bg-green-500' :
+                      status === 'away' ? 'bg-yellow-500' : 'bg-gray-400'
+                    }`} />
+                  )}
                   {chat.unread && (
                     <span className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-blue-500 rounded-full border-2 border-white dark:border-gray-950" />
                   )}
@@ -129,7 +153,11 @@ export default function ChatList({
                     </span>
                   </div>
                   <p className={`text-sm truncate ${chat.unread ? 'text-gray-700 dark:text-gray-300' : 'text-gray-500 dark:text-gray-400'}`}>
-                    {chat.lastMessageText}
+                    {status === 'typing' ? (
+                      <span className="text-green-500 italic">typing...</span>
+                    ) : (
+                      chat.lastMessageText
+                    )}
                   </p>
                 </div>
               </button>
@@ -144,17 +172,57 @@ export default function ChatList({
         )}
       </div>
 
+      {/* Context menu (right-click / long-press) */}
+      {contextMenu && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setContextMenu(null)} />
+          <div
+            className="fixed z-50 bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 overflow-hidden min-w-[160px] animate-fade-in"
+            style={{ top: contextMenu.y, left: Math.min(contextMenu.x, window.innerWidth - 180) }}
+          >
+            <button
+              onClick={() => {
+                onTogglePin(contextMenu.chatId);
+                setContextMenu(null);
+              }}
+              className="w-full px-4 py-2.5 text-left text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2"
+            >
+              📌 {chats.find((c) => c.id === contextMenu.chatId)?.pinned ? 'Unpin' : 'Pin'}
+            </button>
+            <button
+              onClick={() => {
+                onDeleteChat(contextMenu.chatId);
+                setContextMenu(null);
+              }}
+              className="w-full px-4 py-2.5 text-left text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-2"
+            >
+              🗑️ Delete
+            </button>
+          </div>
+        </>
+      )}
+
       <FAB onClick={onCreateChat} />
     </div>
   );
 }
 
-function Header() {
+function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
   return (
-    <header className="sticky top-0 z-10 bg-white/80 dark:bg-gray-950/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-800 px-4 py-3">
+    <header className="sticky top-0 z-10 bg-white/80 dark:bg-gray-950/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-800 px-4 py-3 flex items-center justify-between">
       <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
         Messages
       </h1>
+      <button
+        onClick={onOpenSettings}
+        className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+        aria-label="Settings"
+      >
+        <svg className="w-5 h-5 text-gray-500 dark:text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28z" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+      </button>
     </header>
   );
 }

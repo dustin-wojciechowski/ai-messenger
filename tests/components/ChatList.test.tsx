@@ -33,6 +33,12 @@ const mockChat: Chat = {
   unread: true,
 };
 
+const defaultListProps = {
+  agentStatuses: {} as Record<string, 'online' | 'away' | 'typing'>,
+  onTogglePin: vi.fn(),
+  onOpenSettings: vi.fn(),
+};
+
 describe('ChatList', () => {
   it('shows empty state when no chats exist', () => {
     const onCreateChat = vi.fn();
@@ -43,6 +49,7 @@ describe('ChatList', () => {
         onOpenChat={vi.fn()}
         onCreateChat={onCreateChat}
         onDeleteChat={vi.fn()}
+        {...defaultListProps}
       />,
     );
 
@@ -58,6 +65,7 @@ describe('ChatList', () => {
         onOpenChat={vi.fn()}
         onCreateChat={vi.fn()}
         onDeleteChat={vi.fn()}
+        {...defaultListProps}
       />,
     );
 
@@ -76,6 +84,7 @@ describe('ChatList', () => {
         onOpenChat={onOpenChat}
         onCreateChat={vi.fn()}
         onDeleteChat={vi.fn()}
+        {...defaultListProps}
       />,
     );
 
@@ -93,6 +102,7 @@ describe('ChatList', () => {
         onOpenChat={vi.fn()}
         onCreateChat={vi.fn()}
         onDeleteChat={vi.fn()}
+        {...defaultListProps}
       />,
     );
 
@@ -111,6 +121,7 @@ describe('ChatList', () => {
         onOpenChat={vi.fn()}
         onCreateChat={vi.fn()}
         onDeleteChat={vi.fn()}
+        {...defaultListProps}
       />,
     );
 

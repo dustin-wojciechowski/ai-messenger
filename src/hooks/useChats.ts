@@ -1,7 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import type { Chat, Message, AgentPersonality } from '../types';
+import type { Chat, Message, AgentPersonality, MessageReaction, AgentStatus } from '../types';
 import { spawnAgent, getAgentById } from '../utils/agentFactory';
 import { generateReply, replyDelay } from '../utils/mockReply';
+import { streamReply, type ChatMessage } from '../utils/llmService';
+import { hasApiKey } from '../utils/llmSettings';
 import { uid } from '../utils/time';
 
 // ── localStorage keys ────────────────────────────────────────────
@@ -40,7 +42,13 @@ export function useChats() {
 
   // Track typing indicators: chatId → true
   const [typingChats, setTypingChats] = useState<Record<string, boolean>>({});
+  // Track agent statuses: chatId → status
+  const [agentStatuses, setAgentStatuses] = useState<Record<string, AgentStatus>>({});
+  // Track LLM errors: chatId → error message
+  const [llmErrors, setLlmErrors] = useState<Record<string, string>>({});
+
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
 
   // ── Persist on change ────────────────────────────────────────
   useEffect(() => { save(CHATS_KEY, chats); }, [chats]);
@@ -50,6 +58,21 @@ export function useChats() {
       save(`${MESSAGES_PREFIX}${chatId}`, msgs);
     }
   }, [messagesByChat]);
+
+  // ── Simulate agent coming "online" / "away" randomly ─────────
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setAgentStatuses((prev) => {
+        const next = { ...prev };
+        for (const chat of chats) {
+          if (next[chat.id] === 'typing') continue; // Don't interrupt typing
+          next[chat.id] = Math.random() > 0.3 ? 'online' : 'away';
+        }
+        return next;
+      });
+    }, 15000); // shuffle every 15s
+    return () => clearInterval(interval);
+  }, [chats]);
 
   // ── Create chat ──────────────────────────────────────────────
   const createChat = useCallback((): Chat => {
@@ -74,19 +97,25 @@ export function useChats() {
       lastMessageText: greeting,
       lastMessageTimestamp: now,
       unread: true,
+      pinned: false,
     };
 
     setSpawnedAgents((prev) => ({ ...prev, [agent.id]: agent }));
     setMessagesByChat((prev) => ({ ...prev, [chatId]: [firstMsg] }));
     setChats((prev) => [chat, ...prev]);
+    setAgentStatuses((prev) => ({ ...prev, [chatId]: 'online' }));
 
     return chat;
   }, []);
 
   // ── Send message ─────────────────────────────────────────────
-  const sendMessage = useCallback((chatId: string, text: string) => {
+  const sendMessage = useCallback((chatId: string, text: string, replyToId?: string) => {
     const now = Date.now();
-    const msg: Message = { id: uid(), chatId, sender: 'user', text, timestamp: now };
+    const msg: Message = {
+      id: uid(), chatId, sender: 'user', text, timestamp: now,
+      status: 'sent',
+      replyToId,
+    };
 
     // Add user message
     setMessagesByChat((prev) => ({
@@ -99,52 +128,203 @@ export function useChats() {
       ),
     );
 
-    // Schedule agent reply
+    // Mark as delivered after a short delay
+    setTimeout(() => {
+      setMessagesByChat((prev) => ({
+        ...prev,
+        [chatId]: (prev[chatId] ?? []).map((m) =>
+          m.id === msg.id ? { ...m, status: 'delivered' as const } : m,
+        ),
+      }));
+    }, 300);
+
+    // Find agent
     const chat = chats.find((c) => c.id === chatId);
     if (!chat) return;
-
     const agent = spawnedAgents[chat.agentId] ?? getAgentById(chat.agentId);
     if (!agent) return;
 
-    // Show typing indicator
-    setTypingChats((prev) => ({ ...prev, [chatId]: true }));
-
-    // Clear any existing timer for this chat
+    // Clear any existing timer/abort for this chat
     const existing = timersRef.current.get(chatId);
     if (existing) clearTimeout(existing);
+    const existingAbort = abortControllersRef.current.get(chatId);
+    if (existingAbort) existingAbort.abort();
 
-    const delay = replyDelay();
-    const timer = setTimeout(() => {
-      const replyText = generateReply(agent);
-      const replyTimestamp = Date.now();
-      const reply: Message = {
-        id: uid(),
-        chatId,
-        sender: 'agent',
-        text: replyText,
-        timestamp: replyTimestamp,
-      };
+    // Clear previous errors
+    setLlmErrors((prev) => {
+      const next = { ...prev };
+      delete next[chatId];
+      return next;
+    });
 
+    // Show typing indicator
+    setTypingChats((prev) => ({ ...prev, [chatId]: true }));
+    setAgentStatuses((prev) => ({ ...prev, [chatId]: 'typing' }));
+
+    // Mark user message as read when agent "sees" it
+    setTimeout(() => {
       setMessagesByChat((prev) => ({
         ...prev,
-        [chatId]: [...(prev[chatId] ?? []), reply],
-      }));
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === chatId
-            ? { ...c, lastMessageText: replyText, lastMessageTimestamp: replyTimestamp, unread: true }
-            : c,
+        [chatId]: (prev[chatId] ?? []).map((m) =>
+          m.id === msg.id ? { ...m, status: 'read' as const } : m,
         ),
-      );
-      setTypingChats((prev) => ({ ...prev, [chatId]: false }));
-      timersRef.current.delete(chatId);
-    }, delay);
+      }));
+    }, 800);
 
-    timersRef.current.set(chatId, timer);
-  }, [chats, spawnedAgents]);
+    if (hasApiKey()) {
+      // ── LLM streaming reply ──────────────────────────────
+      const replyId = uid();
+      const abortController = new AbortController();
+      abortControllersRef.current.set(chatId, abortController);
+
+      // Add a small delay before starting to stream (feels more natural)
+      const delay = 600 + Math.floor(Math.random() * 800);
+      const timer = setTimeout(async () => {
+        // Create placeholder message for streaming
+        const replyTimestamp = Date.now();
+        const replyMsg: Message = {
+          id: replyId,
+          chatId,
+          sender: 'agent',
+          text: '',
+          timestamp: replyTimestamp,
+          isStreaming: true,
+        };
+
+        setMessagesByChat((prev) => ({
+          ...prev,
+          [chatId]: [...(prev[chatId] ?? []), replyMsg],
+        }));
+        setTypingChats((prev) => ({ ...prev, [chatId]: false }));
+
+        try {
+          // Build history from current messages (without the streaming placeholder)
+          const currentMsgs = messagesByChat[chatId] ?? [];
+          const history: ChatMessage[] = [
+            ...currentMsgs
+              .filter((m) => !m.isStreaming)
+              .map((m) => ({
+                role: (m.sender === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+                content: m.text,
+              })),
+            { role: 'user' as const, content: text },
+          ];
+
+          let accumulated = '';
+          for await (const chunk of streamReply(agent, history, abortController.signal)) {
+            accumulated += chunk;
+            const currentText = accumulated;
+            setMessagesByChat((prev) => ({
+              ...prev,
+              [chatId]: (prev[chatId] ?? []).map((m) =>
+                m.id === replyId ? { ...m, text: currentText } : m,
+              ),
+            }));
+          }
+
+          // Finalize: remove streaming flag, update chat preview
+          const finalText = accumulated || '...';
+          setMessagesByChat((prev) => ({
+            ...prev,
+            [chatId]: (prev[chatId] ?? []).map((m) =>
+              m.id === replyId ? { ...m, text: finalText, isStreaming: false } : m,
+            ),
+          }));
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id === chatId
+                ? { ...c, lastMessageText: finalText, lastMessageTimestamp: Date.now(), unread: true }
+                : c,
+            ),
+          );
+        } catch (err) {
+          if (abortController.signal.aborted) return;
+
+          const errorMsg = err instanceof Error ? err.message : 'LLM request failed';
+          setLlmErrors((prev) => ({ ...prev, [chatId]: errorMsg }));
+
+          // Fall back to mock reply on error
+          const fallbackText = generateReply(agent);
+          setMessagesByChat((prev) => ({
+            ...prev,
+            [chatId]: (prev[chatId] ?? []).map((m) =>
+              m.id === replyId ? { ...m, text: fallbackText, isStreaming: false } : m,
+            ),
+          }));
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id === chatId
+                ? { ...c, lastMessageText: fallbackText, lastMessageTimestamp: Date.now(), unread: true }
+                : c,
+            ),
+          );
+        } finally {
+          setAgentStatuses((prev) => ({ ...prev, [chatId]: 'online' }));
+          abortControllersRef.current.delete(chatId);
+        }
+      }, delay);
+
+      timersRef.current.set(chatId, timer);
+    } else {
+      // ── Mock reply fallback (no API key) ─────────────────
+      const delay = replyDelay();
+      const timer = setTimeout(() => {
+        const replyText = generateReply(agent);
+        const replyTimestamp = Date.now();
+        const reply: Message = {
+          id: uid(),
+          chatId,
+          sender: 'agent',
+          text: replyText,
+          timestamp: replyTimestamp,
+        };
+
+        setMessagesByChat((prev) => ({
+          ...prev,
+          [chatId]: [...(prev[chatId] ?? []), reply],
+        }));
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === chatId
+              ? { ...c, lastMessageText: replyText, lastMessageTimestamp: replyTimestamp, unread: true }
+              : c,
+          ),
+        );
+        setTypingChats((prev) => ({ ...prev, [chatId]: false }));
+        setAgentStatuses((prev) => ({ ...prev, [chatId]: 'online' }));
+        timersRef.current.delete(chatId);
+      }, delay);
+
+      timersRef.current.set(chatId, timer);
+    }
+  }, [chats, spawnedAgents, messagesByChat]);
+
+  // ── Toggle pin ───────────────────────────────────────────────
+  const togglePin = useCallback((chatId: string) => {
+    setChats((prev) =>
+      prev.map((c) => (c.id === chatId ? { ...c, pinned: !c.pinned } : c)),
+    );
+  }, []);
+
+  // ── Toggle reaction ──────────────────────────────────────────
+  const toggleReaction = useCallback((chatId: string, messageId: string, reaction: MessageReaction) => {
+    setMessagesByChat((prev) => ({
+      ...prev,
+      [chatId]: (prev[chatId] ?? []).map((m) =>
+        m.id === messageId
+          ? { ...m, reaction: m.reaction === reaction ? undefined : reaction }
+          : m,
+      ),
+    }));
+  }, []);
 
   // ── Delete chat ──────────────────────────────────────────────
   const deleteChat = useCallback((chatId: string) => {
+    // Abort any in-flight LLM request
+    const controller = abortControllersRef.current.get(chatId);
+    if (controller) controller.abort();
+    abortControllersRef.current.delete(chatId);
+
     setChats((prev) => prev.filter((c) => c.id !== chatId));
     setMessagesByChat((prev) => {
       const next = { ...prev };
@@ -175,19 +355,27 @@ export function useChats() {
     [spawnedAgents],
   );
 
-  // ── Sorted chats (most recent first) ────────────────────────
-  const sortedChats = [...chats].sort(
-    (a, b) => b.lastMessageTimestamp - a.lastMessageTimestamp,
-  );
+  // ── Sorted chats (pinned first, then most recent) ───────────
+  const sortedChats = [...chats].sort((a, b) => {
+    // Pinned chats first
+    if (a.pinned && !b.pinned) return -1;
+    if (!a.pinned && b.pinned) return 1;
+    // Then by recency
+    return b.lastMessageTimestamp - a.lastMessageTimestamp;
+  });
 
   return {
     chats: sortedChats,
     messagesByChat,
     typingChats,
+    agentStatuses,
+    llmErrors,
     createChat,
     sendMessage,
     deleteChat,
     markRead,
     getAgent,
+    togglePin,
+    toggleReaction,
   };
 }

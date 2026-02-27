@@ -34,15 +34,27 @@ export interface AgentPersonality {
 }
 
 // ── Messages ─────────────────────────────────────────────────────
+export type MessageReaction = '❤️' | '👍' | '👎' | '😂' | '😮' | '😢';
+
 export interface Message {
   id: string;
   chatId: string;
   sender: 'user' | 'agent';
   text: string;
   timestamp: number;
+  /** Read receipt status for user messages */
+  status?: 'sent' | 'delivered' | 'read';
+  /** Emoji reaction on this message */
+  reaction?: MessageReaction;
+  /** ID of message being replied to */
+  replyToId?: string;
+  /** Whether this message is currently being streamed from LLM */
+  isStreaming?: boolean;
 }
 
 // ── Chats ────────────────────────────────────────────────────────
+export type AgentStatus = 'online' | 'away' | 'typing';
+
 export interface Chat {
   id: string;
   agentId: string;
@@ -50,6 +62,7 @@ export interface Chat {
   lastMessageText: string;
   lastMessageTimestamp: number;
   unread: boolean;
+  pinned?: boolean;
 }
 
 // ── App State ────────────────────────────────────────────────────

@@ -3,20 +3,24 @@ import AgentHeader from './AgentHeader';
 import AgentProfileSheet from './AgentProfileSheet';
 import MessageBubble from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
-import type { Message, AgentPersonality } from '../types';
+import type { Message, AgentPersonality, MessageReaction, AgentStatus } from '../types';
 
 interface ChatViewProps {
   agent: AgentPersonality;
   messages: Message[];
   isTyping: boolean;
+  agentStatus?: AgentStatus;
+  llmError?: string;
   onBack: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, replyToId?: string) => void;
+  onReaction: (messageId: string, reaction: MessageReaction) => void;
 }
 
-export default function ChatView({ agent, messages, isTyping, onBack, onSend }: ChatViewProps) {
+export default function ChatView({ agent, messages, isTyping, agentStatus, llmError, onBack, onSend, onReaction }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [showProfile, setShowProfile] = useState(false);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -42,8 +46,9 @@ export default function ChatView({ agent, messages, isTyping, onBack, onSend }: 
     e.preventDefault();
     const text = input.trim();
     if (!text) return;
-    onSend(text);
+    onSend(text, replyTo?.id);
     setInput('');
+    setReplyTo(null);
     inputRef.current?.focus();
   }
 
@@ -51,9 +56,17 @@ export default function ChatView({ agent, messages, isTyping, onBack, onSend }: 
     <div className="h-full flex flex-col">
       <AgentHeader
         agent={agent}
+        agentStatus={agentStatus}
         onBack={onBack}
         onProfileClick={() => setShowProfile(true)}
       />
+
+      {/* LLM error banner */}
+      {llmError && (
+        <div className="mx-3 mt-2 px-3 py-2 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-xl text-xs text-red-600 dark:text-red-400">
+          ⚠️ {llmError} — fell back to template reply
+        </div>
+      )}
 
       {/* Messages area */}
       <div
@@ -68,9 +81,23 @@ export default function ChatView({ agent, messages, isTyping, onBack, onSend }: 
           </span>
         </div>
 
-        {messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} />
-        ))}
+        {messages.map((msg) => {
+          const replyToMsg = msg.replyToId
+            ? messages.find((m) => m.id === msg.replyToId)
+            : undefined;
+          return (
+            <MessageBubble
+              key={msg.id}
+              message={msg}
+              replyToMessage={replyToMsg}
+              onReaction={(r) => onReaction(msg.id, r)}
+              onReply={() => {
+                setReplyTo(msg);
+                inputRef.current?.focus();
+              }}
+            />
+          );
+        })}
 
         {isTyping && <TypingIndicator />}
 
@@ -88,6 +115,29 @@ export default function ChatView({ agent, messages, isTyping, onBack, onSend }: 
             <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
           </svg>
         </button>
+      )}
+
+      {/* Reply-to banner */}
+      {replyTo && (
+        <div className="mx-3 mb-0 px-3 py-2 bg-gray-100 dark:bg-gray-800 rounded-t-xl border-l-2 border-blue-500 flex items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-medium text-blue-500">
+              Replying to {replyTo.sender === 'user' ? 'yourself' : agent.name}
+            </p>
+            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+              {replyTo.text}
+            </p>
+          </div>
+          <button
+            onClick={() => setReplyTo(null)}
+            className="shrink-0 p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"
+            aria-label="Cancel reply"
+          >
+            <svg className="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       )}
 
       {/* Input bar */}
