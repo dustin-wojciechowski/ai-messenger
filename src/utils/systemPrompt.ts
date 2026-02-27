@@ -1,4 +1,5 @@
 import type { AgentPersonality } from '../types';
+import { analyzeMood, buildMoodAddendum } from './moodShift';
 
 /**
  * Convert an agent's full character sheet into an LLM system prompt.
@@ -96,14 +97,17 @@ function describeOcean(trait: string, score: number): string {
 
 /**
  * Build the messages array for an LLM API call.
- * Includes the system prompt + full conversation history.
+ * Includes the system prompt + mood addendum + full conversation history.
  */
 export function buildMessages(
   agent: AgentPersonality,
   history: { role: 'user' | 'assistant'; content: string }[],
 ): { role: 'system' | 'user' | 'assistant'; content: string }[] {
+  const base = buildSystemPrompt(agent);
+  const moodCtx = analyzeMood(agent, history);
+  const addendum = buildMoodAddendum(moodCtx, history.length);
   return [
-    { role: 'system' as const, content: buildSystemPrompt(agent) },
+    { role: 'system' as const, content: base + addendum },
     ...history,
   ];
 }

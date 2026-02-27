@@ -5,6 +5,7 @@ import { generateReply, replyDelay } from '../utils/mockReply';
 import { streamReply, type ChatMessage } from '../utils/llmService';
 import { hasApiKey } from '../utils/llmSettings';
 import { uid } from '../utils/time';
+import { playMessageSent, playMessageReceived, playReaction, isSoundEnabled } from '../utils/sounds';
 
 // ── localStorage keys ────────────────────────────────────────────
 const CHATS_KEY = 'aim_chats';
@@ -117,6 +118,9 @@ export function useChats() {
       replyToId,
     };
 
+    // Play send sound
+    if (isSoundEnabled()) playMessageSent();
+
     // Add user message
     setMessagesByChat((prev) => ({
       ...prev,
@@ -224,6 +228,7 @@ export function useChats() {
 
           // Finalize: remove streaming flag, update chat preview
           const finalText = accumulated || '...';
+          if (isSoundEnabled()) playMessageReceived();
           setMessagesByChat((prev) => ({
             ...prev,
             [chatId]: (prev[chatId] ?? []).map((m) =>
@@ -267,10 +272,11 @@ export function useChats() {
       timersRef.current.set(chatId, timer);
     } else {
       // ── Mock reply fallback (no API key) ─────────────────
-      const delay = replyDelay();
+      const delay = replyDelay(agent);
       const timer = setTimeout(() => {
         const replyText = generateReply(agent);
         const replyTimestamp = Date.now();
+        if (isSoundEnabled()) playMessageReceived();
         const reply: Message = {
           id: uid(),
           chatId,
@@ -308,6 +314,7 @@ export function useChats() {
 
   // ── Toggle reaction ──────────────────────────────────────────
   const toggleReaction = useCallback((chatId: string, messageId: string, reaction: MessageReaction) => {
+    if (isSoundEnabled()) playReaction();
     setMessagesByChat((prev) => ({
       ...prev,
       [chatId]: (prev[chatId] ?? []).map((m) =>

@@ -5,6 +5,7 @@ import {
   MODEL_PRESETS,
   type LLMSettings,
 } from '../utils/llmSettings';
+import { isSoundEnabled, setSoundEnabled } from '../utils/sounds';
 
 interface SettingsPageProps {
   onBack: () => void;
@@ -16,6 +17,7 @@ export default function SettingsPage({ onBack, currentTheme, onThemeChange }: Se
   const [settings, setSettings] = useState<LLMSettings>(loadSettings);
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [soundOn, setSoundOn] = useState(isSoundEnabled);
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [testError, setTestError] = useState('');
 
@@ -286,6 +288,33 @@ export default function SettingsPage({ onBack, currentTheme, onThemeChange }: Se
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="border-t border-gray-100 dark:border-gray-800 p-4 flex items-center justify-between">
+              <div>
+                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Notification Sounds
+                </p>
+                <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+                  Play sounds for sent/received messages
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  const next = !soundOn;
+                  setSoundOn(next);
+                  setSoundEnabled(next);
+                }}
+                className={`relative w-11 h-6 rounded-full transition-colors ${
+                  soundOn ? 'bg-blue-500' : 'bg-gray-300 dark:bg-gray-600'
+                }`}
+                aria-label="Toggle notification sounds"
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
+                    soundOn ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
           </div>
         </section>

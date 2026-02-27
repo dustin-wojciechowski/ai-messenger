@@ -69,6 +69,7 @@ export default function App() {
     const isTyping = typingChats[activeChatId] ?? false;
     const agentStatus = agentStatuses[activeChatId];
     const llmError = llmErrors[activeChatId];
+    const unreadCount = chats.filter((c) => c.id !== activeChatId && c.unread).length;
 
     if (!agent || !chat) {
       setActiveChatId(null);
@@ -84,6 +85,7 @@ export default function App() {
           isTyping={isTyping}
           agentStatus={agentStatus}
           llmError={llmError}
+          unreadCount={unreadCount}
           onBack={handleBack}
           onSend={(text, replyToId) => sendMessage(activeChatId, text, replyToId)}
           onReaction={(messageId, reaction) => toggleReaction(activeChatId, messageId, reaction)}

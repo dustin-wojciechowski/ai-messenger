@@ -1,8 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import AgentHeader from './AgentHeader';
+import AgentAvatar from './AgentAvatar';
 import AgentProfileSheet from './AgentProfileSheet';
 import MessageBubble from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
+import { isDifferentDay, dateHeader, isSignificantGap, formatTime } from '../utils/time';
+import { getWallpaper } from '../utils/wallpaper';
 import type { Message, AgentPersonality, MessageReaction, AgentStatus } from '../types';
 
 interface ChatViewProps {
@@ -11,12 +14,13 @@ interface ChatViewProps {
   isTyping: boolean;
   agentStatus?: AgentStatus;
   llmError?: string;
+  unreadCount?: number;
   onBack: () => void;
   onSend: (text: string, replyToId?: string) => void;
   onReaction: (messageId: string, reaction: MessageReaction) => void;
 }
 
-export default function ChatView({ agent, messages, isTyping, agentStatus, llmError, onBack, onSend, onReaction }: ChatViewProps) {
+export default function ChatView({ agent, messages, isTyping, agentStatus, llmError, unreadCount, onBack, onSend, onReaction }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [showProfile, setShowProfile] = useState(false);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
@@ -25,6 +29,13 @@ export default function ChatView({ agent, messages, isTyping, agentStatus, llmEr
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Generate agent-specific wallpaper
+  const isDark = typeof window !== 'undefined' && document.documentElement.classList.contains('dark');
+  const wallpaperStyle = useMemo(
+    () => getWallpaper(agent.avatarSeed ?? agent.id, isDark),
+    [agent.avatarSeed, agent.id, isDark],
+  );
 
   // Auto-scroll to bottom on new messages / typing
   useEffect(() => {
@@ -57,6 +68,7 @@ export default function ChatView({ agent, messages, isTyping, agentStatus, llmEr
       <AgentHeader
         agent={agent}
         agentStatus={agentStatus}
+        unreadCount={unreadCount}
         onBack={onBack}
         onProfileClick={() => setShowProfile(true)}
       />
@@ -72,30 +84,76 @@ export default function ChatView({ agent, messages, isTyping, agentStatus, llmEr
       <div
         ref={scrollRef}
         onScroll={handleScroll}
+        style={wallpaperStyle}
         className="flex-1 overflow-y-auto py-4"
       >
-        {/* Date / intro */}
-        <div className="text-center mb-4">
-          <span className="text-xs text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-800 px-3 py-1 rounded-full">
-            Chat started
-          </span>
-        </div>
+        {/* Agent entrance — shown when the chat is brand new */}
+        {messages.length === 0 && !isTyping && (
+          <div className="flex flex-col items-center justify-center pt-16 pb-8 animate-fade-in">
+            <div className="animate-bounce-in">
+              <AgentAvatar seed={agent.avatarSeed} size={80} />
+            </div>
+            <h3 className="mt-4 text-lg font-bold text-gray-900 dark:text-gray-100">
+              {agent.name}
+            </h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400 text-center max-w-[240px] mt-1">
+              {agent.tagline}
+            </p>
+            <p className="text-xs text-gray-400 dark:text-gray-500 mt-3 text-center max-w-[260px] italic">
+              &ldquo;{agent.catchphrases[0]}&rdquo;
+            </p>
+            <div className="mt-4 flex gap-1.5 flex-wrap justify-center max-w-[280px]">
+              {agent.traits.slice(0, 4).map((trait) => (
+                <span
+                  key={trait}
+                  className="text-[10px] px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400"
+                >
+                  {trait}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
-        {messages.map((msg) => {
+        {messages.map((msg, i) => {
+          const prev = messages[i - 1];
+          const showDateSeparator = i === 0 || (prev && isDifferentDay(prev.timestamp, msg.timestamp));
+          const showTimestamp = i === 0 || (prev && isSignificantGap(prev.timestamp, msg.timestamp));
+
           const replyToMsg = msg.replyToId
             ? messages.find((m) => m.id === msg.replyToId)
             : undefined;
+
           return (
-            <MessageBubble
-              key={msg.id}
-              message={msg}
-              replyToMessage={replyToMsg}
-              onReaction={(r) => onReaction(msg.id, r)}
-              onReply={() => {
-                setReplyTo(msg);
-                inputRef.current?.focus();
-              }}
-            />
+            <div key={msg.id}>
+              {/* Date separator pill */}
+              {showDateSeparator && (
+                <div className="text-center my-3">
+                  <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-800 px-3 py-1 rounded-full">
+                    {dateHeader(msg.timestamp)}
+                  </span>
+                </div>
+              )}
+
+              {/* Time gap label */}
+              {!showDateSeparator && showTimestamp && (
+                <div className="text-center my-2">
+                  <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                    {formatTime(msg.timestamp)}
+                  </span>
+                </div>
+              )}
+
+              <MessageBubble
+                message={msg}
+                replyToMessage={replyToMsg}
+                onReaction={(r) => onReaction(msg.id, r)}
+                onReply={() => {
+                  setReplyTo(msg);
+                  inputRef.current?.focus();
+                }}
+              />
+            </div>
           );
         })}
 

@@ -4,6 +4,43 @@ import type { Message, MessageReaction } from '../types';
 
 const REACTIONS: MessageReaction[] = ['❤️', '👍', '👎', '😂', '😮', '😢'];
 
+// URL detection regex — matches http(s), www., and bare domain patterns
+const URL_REGEX = /(https?:\/\/[^\s<]+|www\.[^\s<]+\.[^\s<]+)/gi;
+
+/** Split text into alternating plain-text and link segments. */
+function linkify(text: string, isUser: boolean): (string | React.ReactElement)[] {
+  const parts: (string | React.ReactElement)[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  const re = new RegExp(URL_REGEX.source, 'gi');
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const url = match[0];
+    const href = url.startsWith('http') ? url : `https://${url}`;
+    parts.push(
+      <a
+        key={match.index}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`underline underline-offset-2 break-all ${
+          isUser ? 'text-blue-100 hover:text-white' : 'text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300'
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {url}
+      </a>
+    );
+    lastIndex = re.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts.length ? parts : [text];
+}
+
 interface MessageBubbleProps {
   message: Message;
   replyToMessage?: Message;
@@ -82,7 +119,7 @@ export default function MessageBubble({ message, replyToMessage, onReaction, onR
           onContextMenu={(e) => { e.preventDefault(); handleLongPress(); }}
           onDoubleClick={handleLongPress}
         >
-          <p className="whitespace-pre-wrap break-words">{message.text || (message.isStreaming ? '...' : '')}</p>
+          <p className="whitespace-pre-wrap break-words">{message.text ? linkify(message.text, isUser) : (message.isStreaming ? '...' : '')}</p>
           <p
             className={`text-[10px] mt-1 flex items-center gap-0.5 ${
               isUser ? 'text-blue-200' : 'text-gray-400 dark:text-gray-500'

@@ -29,11 +29,25 @@ describe('mockReply', () => {
     expect(found).toBe(true);
   });
 
-  it('replyDelay returns a value between 1000 and 3000', () => {
+  it('replyDelay returns a value between 1000 and 3000 without agent', () => {
     for (let i = 0; i < 100; i++) {
       const delay = replyDelay();
       expect(delay).toBeGreaterThanOrEqual(1000);
       expect(delay).toBeLessThanOrEqual(3000);
     }
+  });
+
+  it('replyDelay varies by agent extraversion', () => {
+    const highE = agents.find((a) => a.oceanScores.extraversion >= 4)!;
+    const lowE = agents.find((a) => a.oceanScores.extraversion <= 2)!;
+
+    const highDelays = Array.from({ length: 50 }, () => replyDelay(highE));
+    const lowDelays = Array.from({ length: 50 }, () => replyDelay(lowE));
+
+    const avgHigh = highDelays.reduce((a, b) => a + b, 0) / highDelays.length;
+    const avgLow = lowDelays.reduce((a, b) => a + b, 0) / lowDelays.length;
+
+    // High extraversion agents should type faster on average
+    expect(avgHigh).toBeLessThan(avgLow);
   });
 });

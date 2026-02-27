@@ -54,8 +54,37 @@ export function generateReply(agent: AgentPersonality): string {
 }
 
 /**
- * Return a random delay in ms for the typing indicator (1 000 – 3 000 ms).
+ * Return a random delay in ms for the typing indicator.
+ * Agent personality affects typing speed:
+ * - High extraversion (4-5) → fast typer (800-1800ms)
+ * - Medium extraversion (3)  → normal (1000-2500ms)
+ * - Low extraversion (1-2)   → slow, thoughtful (1500-3500ms)
+ * - High neuroticism adds variability (sometimes instant, sometimes long pause)
  */
-export function replyDelay(): number {
-  return 1000 + Math.floor(Math.random() * 2000);
+export function replyDelay(agent?: AgentPersonality): number {
+  if (!agent) return 1000 + Math.floor(Math.random() * 2000);
+
+  const e = agent.oceanScores.extraversion;
+  const n = agent.oceanScores.neuroticism;
+
+  let base: number;
+  let range: number;
+
+  if (e >= 4) {
+    base = 800;
+    range = 1000;
+  } else if (e >= 3) {
+    base = 1000;
+    range = 1500;
+  } else {
+    base = 1500;
+    range = 2000;
+  }
+
+  // High neuroticism adds chaos — sometimes super fast, sometimes extra pause
+  if (n >= 4 && Math.random() < 0.3) {
+    return Math.random() < 0.5 ? 400 : base + range + 1000;
+  }
+
+  return base + Math.floor(Math.random() * range);
 }
